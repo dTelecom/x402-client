@@ -4,6 +4,8 @@ TypeScript SDK for the [dTelecom x402 gateway](https://x402.dtelecom.org) — bu
 
 [![Gateway client checks](https://github.com/dTelecom/x402-client/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/dTelecom/x402-client/actions/workflows/check.yml)
 
+Your backend uses a funded wallet to buy credits and request participant and speech credentials from the gateway. Python applications can use those credentials with the [RTC, Agents and Pipecat packages](https://docs.dtelecom.org/guides/python/). For a backend using a Cloud API key and secret, choose a [Cloud server SDK](https://docs.dtelecom.org/reference/sdks/#backend). [Gateway integration guide](https://x402.dtelecom.org/docs.md)
+
 Uses the [x402 HTTP payment protocol](https://www.x402.org/) for on-chain micropayments on Base and Solana, and optionally on [Incentiv](#incentiv-optional).
 
 ## Install
