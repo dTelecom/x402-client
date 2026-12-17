@@ -1,0 +1,64 @@
+name: npm dependency security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '31 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  locked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan the committed lockfile including build tools
+        run: |
+          curl -fsSL --retry 3 https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64 -o "$RUNNER_TEMP/osv"
+          echo "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  $RUNNER_TEMP/osv" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv"
+          "$RUNNER_TEMP/osv" scan source --lockfile package-lock.json --format json > "$RUNNER_TEMP/locked.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: locked-dependencies
+          path: ${{ runner.temp }}/locked.json
+          retention-days: 14
+          if-no-files-found: error
+
+  published:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ["."]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Audit the public release with freshly resolved dependencies
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+        run: |
+          manifest="$DIRECTORY/package.json"
+          bash .github/npm-audit.sh "$manifest" "$(jq -er .name "$manifest")@latest" "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: published-dependencies-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,172 @@
+name: npm release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Check a candidate, submit for npm approval, or verify an approved version
+        options: [check, stage, verify]
+        required: true
+      directory:
+        type: choice
+        description: Package directory
+        options: ["."]
+        required: true
+      version:
+        description: Exact package version from the selected revision
+        required: true
+        type: string
+      integrity:
+        description: Expected sha512 integrity from staging (required for verify)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release-${{ inputs.directory }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DIRECTORY: ${{ inputs.directory }}
+      VERSION: ${{ inputs.version }}
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    outputs:
+      integrity: ${{ steps.pack.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Confirm the package and release version
+        run: |
+          case "$DIRECTORY" in .) ;; *) exit 1 ;; esac
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          jq -e --arg v "$VERSION" '.version == $v and (.name | startswith("@dtelecom/"))' "$DIRECTORY/package.json"
+      - name: Build from the reviewed lockfile
+        if: inputs.operation != 'verify'
+        run: |
+          npm ci
+          npm run build
+      - name: Pack and audit the exact tarball
+        id: pack
+        if: inputs.operation != 'verify'
+        run: |
+          cd "$DIRECTORY"
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          mv "$RUNNER_TEMP/$(jq -er '.[0].filename' "$RUNNER_TEMP/pack.json")" "$RUNNER_TEMP/candidate.tgz"
+          integrity=$(jq -er '.[0].integrity' "$RUNNER_TEMP/pack.json")
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+          echo "Expected registry integrity: $integrity" >> "$GITHUB_STEP_SUMMARY"
+          bash "$GITHUB_WORKSPACE/.github/npm-audit.sh" package.json "$RUNNER_TEMP/candidate.tgz" "$RUNNER_TEMP/report"
+      - name: Verify the registry digest and audit the published installation
+        if: inputs.operation == 'verify'
+        env:
+          EXPECTED: ${{ inputs.integrity }}
+        run: |
+          [[ "$EXPECTED" == sha512-* ]]
+          manifest="$DIRECTORY/package.json"
+          spec="$(jq -er .name "$manifest")@$VERSION"
+          test "$(npm view "$spec" dist.integrity --prefer-online)" = "$EXPECTED"
+          bash .github/npm-audit.sh "$manifest" "$spec" "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-inventory
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.operation == 'stage'
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/candidate.tgz
+          retention-days: 2
+
+  checks:
+    if: inputs.operation == 'stage' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Require successful push checks at the exact release revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in check.yml dependency-security.yml; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+              jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"'
+          done
+
+  stage:
+    needs: [candidate, checks]
+    if: inputs.operation == 'stage' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-stage
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate
+      - name: Stage only, pending maintainer 2FA on npm
+        env:
+          EXPECTED: ${{ needs.candidate.outputs.integrity }}
+        run: |
+          test "sha512-$(openssl dgst -sha512 -binary candidate.tgz | openssl base64 -A)" = "$EXPECTED"
+          npm stage publish ./candidate.tgz --ignore-scripts --access public --provenance
+
+  verify-approved:
+    needs: [candidate, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify the approved registry release against the staged digest
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED: ${{ needs.candidate.outputs.integrity }}
+        run: |
+          manifest="$DIRECTORY/package.json"
+          spec="$(jq -er .name "$manifest")@$VERSION"
+          for attempt in {1..15}; do
+            if actual=$(npm view "$spec" dist.integrity --prefer-online --fetch-retries=0); then
+              test "$actual" = "$EXPECTED"
+              bash .github/npm-audit.sh "$manifest" "$spec" "$RUNNER_TEMP/report"
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::Release unavailable. After npm approval, run verify with the staging digest."
+          exit 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: approved-release-inventory
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: warn
+          retention-days: 30
