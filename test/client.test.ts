@@ -20,7 +20,7 @@ vi.stubGlobal("fetch", mockFetch);
 
 // Mock @x402/fetch and @x402/evm so they don't need real blockchain access
 vi.mock("@x402/fetch", () => {
-  const x402ClientClass = vi.fn().mockReturnValue({});
+  const x402ClientClass = vi.fn(class {});
   return {
     x402Client: x402ClientClass,
     wrapFetchWithPayment: (_fetch: typeof fetch, _client: unknown) => mockFetch,

@@ -47,6 +47,22 @@
       ],
       "groupName": null,
       "automerge": false
+    },
+    {
+      "description": "Keep dTelecom package identities and native WebRTC distributions intact",
+      "matchDepNames": [
+        "@dtelecom/**",
+        "dtelecom-*",
+        "github.com/dTelecom/**",
+        "github.com/dtelecom/**",
+        "livekit/webrtc-xcframework",
+        "LiveKitWebRTC",
+        "io.github.webrtc-sdk:android-prefixed"
+      ],
+      "matchUpdateTypes": [
+        "replacement"
+      ],
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
