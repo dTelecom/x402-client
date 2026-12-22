@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Resolve the exact candidate or a registry version in an empty consumer.
 set -euo pipefail
+script_dir=$(cd "$(dirname "$0")" && pwd -P)
 manifest=${1:?package.json}
 spec=${2:?tarball or package@version}
 report=${3:?absolute report directory}
@@ -31,3 +32,4 @@ npm audit --omit=dev --json > "$report/runtime-audit.json" || {
   exit 1
 }
 jq -e '.metadata.vulnerabilities.total == 0' "$report/runtime-audit.json"
+node "$script_dir/check-ws.cjs" package-lock.json
