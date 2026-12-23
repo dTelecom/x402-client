@@ -68,6 +68,28 @@ jobs:
           echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
           echo "Expected registry integrity: $integrity" >> "$GITHUB_STEP_SUMMARY"
           bash "$GITHUB_WORKSPACE/.github/npm-audit.sh" package.json "$RUNNER_TEMP/candidate.tgz" "$RUNNER_TEMP/report"
+      - name: Scan the committed lockfile including build tools
+        if: inputs.operation != 'verify'
+        run: |
+          curl -fsSL --retry 3 https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64 -o "$RUNNER_TEMP/osv"
+          echo "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  $RUNNER_TEMP/osv" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv"
+          scan="$RUNNER_TEMP/locked.json"
+          status=0
+          "$RUNNER_TEMP/osv" scan source --lockfile package-lock.json --all-packages --format json > "$scan" || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]] || exit "$status"
+          jq -e --argjson rc "$status" '
+            (.results | type == "array" and length == 1) and
+            (.results[0].source | .type == "lockfile" and (.path | endswith("/package-lock.json"))) and
+            (.results[0].packages | type == "array" and length > 0 and
+              all(.[]; .package.ecosystem == "npm" and (.package.name | type == "string" and length > 0) and
+                (.package.version | type == "string" and length > 0) and
+                ((has("vulnerabilities") | not) or
+                  (.vulnerabilities | type == "array" and all(.[]; .id | type == "string" and length > 0)))) and
+              (any(.[]; (.vulnerabilities | length) > 0) == ($rc == 1)))
+          ' "$scan" >/dev/null
+          jq -r '"OSV lockfile matches: " + ([.results[].packages[].vulnerabilities[]?.id] | length | tostring)' "$scan" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Verify the registry digest and audit the published installation
         if: inputs.operation == 'verify'
         env:

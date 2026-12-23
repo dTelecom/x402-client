@@ -32,4 +32,8 @@ npm audit --omit=dev --json > "$report/runtime-audit.json" || {
   exit 1
 }
 jq -e '.metadata.vulnerabilities.total == 0' "$report/runtime-audit.json"
-node "$script_dir/check-ws.cjs" package-lock.json
+if [[ ${4:-} == --maintenance && "$spec" == "$name@latest" ]]; then
+  node "$script_dir/maintenance/ws.cjs" package-lock.json published
+else
+  node "$script_dir/check-ws.cjs" package-lock.json
+fi

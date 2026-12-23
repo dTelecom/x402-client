@@ -13,23 +13,48 @@ permissions:
 
 jobs:
   locked:
+    env:
+      POLICY: ${{ github.event_name == 'pull_request' && '.base/.github' || '.github' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Use the base revision's review records on pull requests
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .base
+          sparse-checkout: .github
+          persist-credentials: false
       - name: Scan the committed lockfile including build tools
         run: |
           curl -fsSL --retry 3 https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64 -o "$RUNNER_TEMP/osv"
           echo "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494  $RUNNER_TEMP/osv" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv"
-          "$RUNNER_TEMP/osv" scan source --lockfile package-lock.json --format json > "$RUNNER_TEMP/locked.json"
+          scan="$RUNNER_TEMP/locked.json"
+          status=0
+          "$RUNNER_TEMP/osv" scan source --lockfile package-lock.json --all-packages --format json > "$scan" || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]] || exit "$status"
+          jq -e --argjson rc "$status" '
+            (.results | type == "array" and length == 1) and
+            (.results[0].source | .type == "lockfile" and (.path | endswith("/package-lock.json"))) and
+            (.results[0].packages | type == "array" and length > 0 and
+              all(.[]; .package.ecosystem == "npm" and (.package.name | type == "string" and length > 0) and
+                (.package.version | type == "string" and length > 0) and
+                ((has("vulnerabilities") | not) or
+                  (.vulnerabilities | type == "array" and all(.[]; .id | type == "string" and length > 0)))) and
+              (any(.[]; (.vulnerabilities | length) > 0) == ($rc == 1)))
+          ' "$scan" >/dev/null
+          jq -r '"OSV lockfile matches: " + ([.results[].packages[].vulnerabilities[]?.id] | length | tostring)' "$scan" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Check ws versions against upstream advisories
         if: ${{ !cancelled() }}
         run: |
-          node --test .github/test-check-ws.cjs
-          node .github/check-ws.cjs package-lock.json
+          node --test "$POLICY/test-check-ws.cjs"
+          node "$POLICY/maintenance/ws.cjs" package-lock.json locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -59,7 +84,7 @@ jobs:
           DIRECTORY: ${{ matrix.directory }}
         run: |
           manifest="$DIRECTORY/package.json"
-          bash .github/npm-audit.sh "$manifest" "$(jq -er .name "$manifest")@latest" "$RUNNER_TEMP/report"
+          bash .github/npm-audit.sh "$manifest" "$(jq -er .name "$manifest")@latest" "$RUNNER_TEMP/report" --maintenance
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
