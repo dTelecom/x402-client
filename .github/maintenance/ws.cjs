@@ -24,7 +24,9 @@ function check(lock, profile, lookup, now = new Date()) {
   assert(now.toISOString().slice(0, 10) < '2027-01-22', 'Reassess viem and ws');
   assert.deepEqual(issues, ['node_modules/ws: ws@8.23.1 affected by ' + ids.join(' and ')]);
   assert.equal(viem.dependencies.ws, '8.23.1');
-  assert.equal(viem.version, '2.58.15');
+  // The committed lock and the fresh npm install were reviewed separately.
+  const reviewed = profile === 'locked' ? '2.58.15' : '2.58.16';
+  assert.equal(viem.version, reviewed, 'Review ' + profile + ' viem@' + viem.version + ' and its ws dependency');
   assert(!pkg['node_modules/viem/node_modules/ws'] && !(sdk && pkg[sdk + '/node_modules/viem']));
   for (const [path, entry] of Object.entries(pkg)) {
     if (path === 'node_modules/viem') continue;
@@ -39,7 +41,7 @@ function check(lock, profile, lookup, now = new Date()) {
     }
   }
   recheck([['viem', '2.58.15', 'ws']], lookup);
-  report(profile + ' runtime · viem 2.58.15 pins ws 8.23.1. Requires ws 8.23.4. ' +
+  report(profile + ' runtime · viem ' + viem.version + ' pins ws 8.23.1. Requires ws 8.23.4. ' +
     ids.map(id => 'https://github.com/websockets/ws/security/advisories/' + id).join(' ') +
     ' · dTelecom SDK maintainers review by 2027-01-22. Release remains blocked.');
 }
