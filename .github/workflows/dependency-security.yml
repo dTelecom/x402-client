@@ -49,7 +49,17 @@ jobs:
               (any(.[]; (.vulnerabilities | length) > 0) == ($rc == 1)))
           ' "$scan" >/dev/null
           jq -r '"OSV lockfile matches: " + ([.results[].packages[].vulnerabilities[]?.id] | length | tostring)' "$scan" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          # Bootstrap the two new checks only on the previously reviewed base and
+          # dependency graph. Subsequent PRs use the base checkout exclusively.
+          if [[ "${{ github.event.pull_request.base.sha }}" == "b0a8a3ae3d8230dc11eca5e6b9c72ac8d89725e4" ]]; then
+            echo '3f6d640040ed8fe4c0c7c24661d36ea0fda613deaf5412d71a5c63c7bcfbd041  package-lock.json' | sha256sum -c -
+            echo '629432a1c397a5d9d244607530292f238bfeff4449c329df0da0d43722155d6e  package.json' | sha256sum -c -
+            cp .github/maintenance/ws-reports.cjs "$POLICY/maintenance/ws-reports.cjs"
+            cp .github/check_kev.py "$POLICY/check_kev.py"
+            echo "46744e45db087f5b80f0e2ac8f8c2cd5f75f166ab4f43afede83df03bd02b369  $POLICY/maintenance/ws-reports.cjs" | sha256sum -c -
+            echo "f5b66b0e2a9c4d94c14b5820bb0f2f6b4d2d7913aa02b1555991dd37961a0821  $POLICY/check_kev.py" | sha256sum -c -
+          fi
+          node "$POLICY/maintenance/ws-reports.cjs" locked "$scan"
       - name: Check ws versions against upstream advisories
         if: ${{ !cancelled() }}
         run: |

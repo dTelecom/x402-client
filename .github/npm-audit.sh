@@ -27,13 +27,16 @@ jq -e --arg key "node_modules/$name" --arg v "$version" --arg s "$spec" '
 ' package-lock.json >/dev/null
 cp package-lock.json "$report/"
 npm sbom --omit=dev --sbom-format=cyclonedx > "$report/runtime.cdx.json"
+if [[ ${4:-} == --maintenance && "$spec" == "$name@latest" ]]; then
+  status=0
+  npm audit --omit=dev --json > "$report/runtime-audit.json" || status=$?
+  node "$script_dir/maintenance/ws-reports.cjs" published "$report/runtime-audit.json" "$status"
+  node "$script_dir/maintenance/ws.cjs" package-lock.json published
+  exit 0
+fi
 npm audit --omit=dev --json > "$report/runtime-audit.json" || {
   jq '.metadata.vulnerabilities, (.vulnerabilities | keys)' "$report/runtime-audit.json"
   exit 1
 }
 jq -e '.metadata.vulnerabilities.total == 0' "$report/runtime-audit.json"
-if [[ ${4:-} == --maintenance && "$spec" == "$name@latest" ]]; then
-  node "$script_dir/maintenance/ws.cjs" package-lock.json published
-else
-  node "$script_dir/check-ws.cjs" package-lock.json
-fi
+node "$script_dir/check-ws.cjs" package-lock.json
